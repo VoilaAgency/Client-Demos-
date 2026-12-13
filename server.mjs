@@ -5,6 +5,7 @@ import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root=resolve(fileURLToPath(new URL('./public/',import.meta.url)));
+const reviewRoot=resolve(fileURLToPath(new URL('./private/',import.meta.url)));
 const origin=new URL(process.env.PUBLIC_ORIGIN);
 const auth=new URL(process.env.SUPABASE_URL);
 const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY;
@@ -25,7 +26,7 @@ const sessionCache=new Map();
 function nextPage(value){
   if(typeof value!=='string'||value.length>24000||!value.startsWith('/')||value.startsWith('//')||value.includes('\\'))return '/';
   const u=new URL(value,origin);
-  return u.origin===origin.origin&&(u.pathname==='/'||u.pathname==='/admin'||u.pathname.startsWith('/demo/edc/'))?u.pathname+u.search+u.hash:'/';
+  return u.origin===origin.origin&&(u.pathname==='/'||u.pathname==='/admin'||u.pathname==='/labworks-review'||u.pathname.startsWith('/demo/edc/'))?u.pathname+u.search+u.hash:'/';
 }
 function headers(res){
   res.setHeader('Cache-Control','private, no-store');
@@ -137,9 +138,9 @@ async function signedInEmail(req){
 function setSession(res,token,seconds){
   res.setHeader('Set-Cookie',`${cookie}=${token}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax${secure?'; Secure':''}`);
 }
-async function staticFile(req,res,pathname){
-  const path=resolve(root,'.'+decodeURIComponent(pathname));
-  if(path!==root&&!path.startsWith(root+sep)){res.writeHead(404);res.end();return;}
+async function staticFile(req,res,pathname,rootDirectory=root){
+  const path=resolve(rootDirectory,'.'+decodeURIComponent(pathname));
+  if(path!==rootDirectory&&!path.startsWith(rootDirectory+sep)){res.writeHead(404);res.end();return;}
   let file=path;
   try{
     if((await stat(file)).isDirectory()){
@@ -158,6 +159,14 @@ createServer(async(req,res)=>{
   headers(res);
   try{
     const url=new URL(req.url,origin),path=url.pathname;
+    if(path==='/labworks-review'){
+      if(!adminEnabled)return pageMessage(res,404,'Page not found.');
+      if(!['GET','HEAD'].includes(req.method))return pageMessage(res,405,'Method not allowed.');
+      const owner=await signedInEmail(req);
+      if(!owner)return redirect(res,'/login?next=%2Flabworks-review');
+      if(owner!==adminEmail)return pageMessage(res,403,'This page is for the VOILA portal administrator.');
+      return staticFile(req,res,'/labworks.html',reviewRoot);
+    }
     if(path==='/admin'||path==='/admin/'){
       if(!adminEnabled)return pageMessage(res,404,'Page not found.');
       if(!['GET','POST'].includes(req.method))return pageMessage(res,405,'Method not allowed.');
