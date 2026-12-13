@@ -167,6 +167,7 @@ createServer(async(req,res)=>{
       const owner=await signedInEmail(req);
       if(!owner)return redirect(res,'/login?next=%2Flabworks-review');
       if(owner!==adminEmail)return pageMessage(res,403,'This page is for the VOILA portal administrator.');
+      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; font-src 'self' data:");
       return staticFile(req,res,'/labworks.html',reviewRoot);
     }
     if(path==='/admin'||path==='/admin/'){
