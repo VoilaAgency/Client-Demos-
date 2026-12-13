@@ -6,7 +6,9 @@ import {fileURLToPath} from 'node:url';
 
 const root=resolve(fileURLToPath(new URL('./public/',import.meta.url)));
 const reviewRoot=resolve(fileURLToPath(new URL('./private/',import.meta.url)));
-const origin=new URL(process.env.PUBLIC_ORIGIN);
+// Render supplies the preview service URL when it creates the instance.
+const previewUrl=process.env.IS_PULL_REQUEST==='true' ? process.env.RENDER_EXTERNAL_URL : undefined;
+const origin=new URL(previewUrl || process.env.PUBLIC_ORIGIN);
 const auth=new URL(process.env.SUPABASE_URL);
 const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY;
 const normalizeEmail=value=>String(value??'').trim().toLowerCase();
