@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {createReadStream} from 'node:fs';
-import {stat} from 'node:fs/promises';
+import {stat,readFile} from 'node:fs/promises';
 import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -161,19 +161,19 @@ createServer(async(req,res)=>{
   headers(res);
   try{
     const url=new URL(req.url,origin),path=url.pathname;
-    if(path==='/labworks-review'){
-      if(!adminEnabled)return pageMessage(res,404,'Page not found.');
-      if(!['GET','HEAD'].includes(req.method))return pageMessage(res,405,'Method not allowed.');
-      const owner=await signedInEmail(req);
-      if(!owner)return redirect(res,'/login?next=%2Flabworks-review');
-      if(owner!==adminEmail)return pageMessage(res,403,'This page is for the VOILA portal administrator.');
+    if(['/', '/demo/edc', '/demo/edc/', '/demo/edc/index.html', '/labworks-review'].includes(path)&&['GET','HEAD'].includes(req.method)){
+      const email=await signedInEmail(req);
+      if(!(await canEnter(email)))return redirect(res,'/login');
+      const profile=Buffer.from(JSON.stringify({name:email===adminEmail?'Wade Hampton':email.split('@')[0],owner:adminEnabled&&email===adminEmail})).toString('base64');
+      const html=(await readFile(resolve(reviewRoot,'labworks.html'),'utf8')).replace('__VOILA_SIGNED_IN_PROFILE__',profile);
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; font-src 'self' data:; media-src 'self' blob: data:");
-      return staticFile(req,res,'/labworks.html',reviewRoot);
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+      return res.end(req.method==='HEAD'?undefined:html);
     }
     if(path==='/admin'||path==='/admin/'){
       if(!adminEnabled)return pageMessage(res,404,'Page not found.');
       if(!['GET','POST'].includes(req.method))return pageMessage(res,405,'Method not allowed.');
-      if(req.method==='POST'&&req.headers.origin!==origin.origin)return pageMessage(res,403,'Open the VOILA admin page and try again.');
+      if(req.method==='POST'&&req.headers.origin!==origin.origin&&req.headers.origin!=='https://clients.voilaagency.com')return pageMessage(res,403,'Open the VOILA admin page and try again.');
       const owner=await signedInEmail(req);
       if(!owner)return redirect(res,'/login?next=%2Fadmin');
       if(owner!==adminEmail)return pageMessage(res,403,'This page is for the VOILA portal administrator.');
