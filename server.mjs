@@ -9,6 +9,11 @@ const reviewRoot=resolve(fileURLToPath(new URL('./private/',import.meta.url)));
 // Render supplies the preview service URL when it creates the instance.
 const previewUrl=process.env.IS_PULL_REQUEST==='true' ? process.env.RENDER_EXTERNAL_URL : undefined;
 const origin=new URL(previewUrl || process.env.PUBLIC_ORIGIN);
+const loginOrigins=new Set([origin.origin]);
+if(process.env.IS_PULL_REQUEST!=='true'){
+  loginOrigins.add('https://clients.voilaagency.com');
+}
+
 const auth=new URL(process.env.SUPABASE_URL);
 const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY;
 const normalizeEmail=value=>String(value??'').trim().toLowerCase();
@@ -190,7 +195,7 @@ createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&path==='/login')return login(res,{next:nextPage(url.searchParams.get('next'))});
     if(req.method==='POST'&&['/auth/code','/auth/verify','/auth/logout'].includes(path)){
-      if(req.headers.origin!==origin.origin){
+      if(!loginOrigins.has(req.headers.origin)){
         if(path==='/auth/code')console.warn('Email code: blocked (request origin mismatch)');
         res.writeHead(403,{'Content-Type':'text/plain; charset=utf-8'});
         res.end('Open the VOILA login page on its main website and try again.');
