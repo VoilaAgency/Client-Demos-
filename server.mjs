@@ -178,7 +178,7 @@ createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&path==='/login')return login(res,{next:nextPage(url.searchParams.get('next'))});
     if(req.method==='POST'&&['/auth/code','/auth/verify','/auth/logout'].includes(path)){
-      if(req.headers.origin!==origin.origin){
+      if(req.headers.origin!==origin.origin && req.headers.origin!=='https://clients.voilaagency.com'){
         if(path==='/auth/code')console.warn('Email code: blocked (request origin mismatch)');
         res.writeHead(403,{'Content-Type':'text/plain; charset=utf-8'});
         res.end('Open the VOILA login page on its main website and try again.');
