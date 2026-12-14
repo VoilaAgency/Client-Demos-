@@ -85,13 +85,87 @@ function pageMessage(res,status,message){
   res.writeHead(status,{'Content-Type':'text/plain; charset=utf-8'});
   res.end(message);
 }
+const stages=['kinetic','circuit','cosmic','basspod','quantum','bionic'];
+const stageNames=['Kinetic Field','Circuit Grounds','Cosmic Meadow','Basspod','Quantum Valley','Bionic Jungle'];
+const tools={frame:'Vision Studio',clip:'Clip Cutter',drone:'Flight Design',wade:'Set Tracker'};
+function permissions(values=[]){
+  const valid=[...Object.keys(tools),...stages.flatMap(stage=>['camera:'+stage,'capture:'+stage])];
+  return valid.filter(key=>Array.isArray(values)&&values.includes(key));
+}
+function permissionRow(email,values){
+  const checkbox=(key,label)=>`<label><input type="checkbox" name="grant" value="${key}" ${values.includes(key)?'checked':''}> ${label}</label>`;
+  const hidden=`<input type="hidden" name="email" value="${escape(email)}">`;
+  return `<li><details><summary>${escape(email)} · Permissions (${values.length})</summary>
+  <form method="post" action="/admin">${hidden}<input type="hidden" name="action" value="permissions">
+  <fieldset><legend>Tools</legend>${Object.entries(tools).map(([id,name])=>checkbox(id,name)).join('')}</fieldset>
+  <fieldset><legend>CAM Strategy</legend>${stages.map((id,i)=>checkbox('camera:'+id,stageNames[i])).join('')}</fieldset>
+  <fieldset><legend>Stage Capture</legend>${stages.map((id,i)=>checkbox('capture:'+id,stageNames[i])).join('')}</fieldset>
+  <button type="submit">Save permissions</button></form></details>
+  <form method="post" action="/admin">${hidden}<input type="hidden" name="action" value="remove"><button type="submit">Remove access</button></form></li>`;
+}
+
+let preparedPortal;
+function preparePortal(html){
+  const payloadLine=html.match(/^const payload=(.*);$/m);
+  const fieldsLine=html.match(/^const fields=(.*);$/m);
+  const start=html.indexOf('function pageFor(key)');
+  const end=html.indexOf('async function runStageCheck',start);
+  const profileSetup="selected='current';";
+  if(!payloadLine||!fieldsLine||start<0||end<0||!html.includes(profileSetup))throw Error('Expected production Labworks HTML');
+  const payload=JSON.parse(payloadLine[1]);
+  const fields=JSON.parse(fieldsLine[1]);
+  function pageFor(key){
+ const stage=key.startsWith('capture-')?key.slice(8):null;
+ const h=new TextDecoder().decode(Uint8Array.from(atob(payload[stage?'booth':key]),x=>x.charCodeAt(0)))
+ if(!stage)return h;
+ const f=fields[stage];
+ return h.replace(/const reverseField = [\s\S]*?\n};/,'const reverseField = '+JSON.stringify(f)+';')
+ .replaceAll('KINETIC FIELD',f.title.toUpperCase()).replaceAll('Kinetic Field',f.title).replace('Kinetic Stage View',f.title+' Stage Capture')
+ .replace("cameraModel='booth'","cameraModel='"+key+"'").replace('kinetic-booth-foh-v1',stage+'-booth-foh-v1')
+ .replace('const ground=-6.8;', 'const ground=-field.height;')
+ .replace('for(let row=0;row<42;row++){',`
+ for(const {point:[x,d],width:w,height:h} of field.towers){
+ for(const sign of [-1,1])box(crowd,x+sign*w*.36,ground,g.djZ-d,1,h,1,rgba('#283a49'));
+ box(crowd,x,ground+h-4,g.djZ-d,w+2,4,w*.6,rgba('#435268'));
+ for(let i=0;i<5;i++)box(crowd,x,ground+h-7-i*2.6,g.djZ-d,4,2.2,2,rgba('#172431'));
+ }
+ const reach=Math.max(...field.audience.map(p=>p[1])),span=Math.max(...field.audience.map(p=>Math.abs(p[0])));
+ for(let row=0;row<reach/5+14;row++){`)
+ .replace('43+row*(row<10?3:7)-(row>=10?40:0)','7+row*5').replace('Math.min(315,distance*.9)','span')
+ .replace('if(!inside(x,d,field.audience)',`if(field.paths.some(path=>path.slice(1).some(([a,b],i)=>{const [u,v]=path[i],dx=a-u,dy=b-v,t=Math.max(0,Math.min(1,((x-u)*dx+(d-v)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-u-t*dx,d-v-t*dy)<field.width/2}))||!inside(x,d,field.audience)`)
+ .replace('ground-.2,-195,680,.2,335','ground-.2,g.djZ-reach/2,span*2+10,.2,reach+10')
+}
+
+  for(const stage of Object.keys(fields)){
+    const key='capture-'+stage;
+    payload[key]=Buffer.from(pageFor(key)).toString('base64');
+  }
+  return (html.slice(0,start)+'function pageFor(key){return new TextDecoder().decode(Uint8Array.from(atob(payload[key]),x=>x.charCodeAt(0)))}\n'+html.slice(end))
+    .replace(payloadLine[0],'const payload='+JSON.stringify(payload)+';')
+    .replace(fieldsLine[0],'')
+    .replace(profileSetup,"const grants=signedIn.grants||[];\nconst cameraStages=grants.filter(key=>key.startsWith('camera:')).map(key=>key.slice(7));\nconst captureStages=grants.filter(key=>key.startsWith('capture:')).map(key=>key.slice(8));\nstate.users[0].access={...emptyAccess(),full:signedIn.owner,stages:cameraStages,stageViews:captureStages,\nmodules:[...grants.filter(key=>!key.includes(':')),...(cameraStages.length?['cameras']:[]),...(captureStages.length?['stageviews']:[])]};\n"+profileSetup);
+}
+
+function restrictTools(html,grants,owner){
+  if(owner)return html;
+  const allowed=new Set(grants.flatMap(key=>key.startsWith('camera:')?[key.slice(7)]:key.startsWith('capture:')?[key==='capture:kinetic'?'booth':'capture-'+key.slice(8)]:[key]));
+  let matched=false;
+  const filtered=html.replace(/^const payload=(\{[^\n]*\});$/m,(_,json)=>{
+    matched=true;
+    const payload=JSON.parse(json);
+    for(const key of Object.keys(payload))if(!allowed.has(key))delete payload[key];
+    return 'const payload='+JSON.stringify(payload)+';';
+  });
+  if(!matched)throw Error('Tool filtering failed');
+  return filtered;
+}
 async function adminPage(res,message=''){
-  const records=await guestRecords({select:'email,enabled',order:'email.asc'});
+  const records=await guestRecords({select:'email,enabled,permissions',order:'email.asc'});
   const roster=new Map([...guests].map(email=>[email,true]));
   for(const row of records)roster.set(row.email,row.enabled);
   roster.delete(adminEmail);
   const list=[...roster].filter(([,enabled])=>enabled).sort(([a],[b])=>a.localeCompare(b));
-  const rows=list.map(([email])=>`<li><span>${escape(email)}</span><form action="/admin" method="post"><input type="hidden" name="action" value="remove"><input type="hidden" name="email" value="${escape(email)}"><button type="submit">Remove access</button></form></li>`).join('');
+  const rows=list.map(([email])=>permissionRow(email,permissions(records.find(row=>row.email===email)?.permissions))).join('');
   const demoUrl=escape(new URL('/demo/edc/',origin).href);
   res.writeHead(200,{'Content-Type':media['.html']});
   res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guest Access · VOILA</title><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/login.css">
@@ -164,8 +238,12 @@ createServer(async(req,res)=>{
     if(['/', '/demo/edc', '/demo/edc/', '/demo/edc/index.html', '/labworks-review'].includes(path)&&['GET','HEAD'].includes(req.method)){
       const email=await signedInEmail(req);
       if(!(await canEnter(email)))return redirect(res,'/login');
-      const profile=Buffer.from(JSON.stringify({name:email===adminEmail?'Wade Hampton':email.split('@')[0],owner:adminEnabled&&email===adminEmail})).toString('base64');
-      const html=(await readFile(resolve(reviewRoot,'labworks.html'),'utf8')).replace('__VOILA_SIGNED_IN_PROFILE__',profile);
+      const owner=adminEnabled&&email===adminEmail;
+      const [record]=owner||!adminEnabled?[]:await guestRecords({select:'permissions',email:'eq.'+email,limit:'1'});
+      const grants=permissions(record?.permissions);
+      const profile=Buffer.from(JSON.stringify({name:owner?'Wade Hampton':email.split('@')[0],owner,grants})).toString('base64');
+      preparedPortal??=readFile(resolve(reviewRoot,'labworks.html'),'utf8').then(preparePortal);
+      const html=restrictTools(await preparedPortal,grants,owner).replace('__VOILA_SIGNED_IN_PROFILE__',profile);
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; font-src 'self' data:; media-src 'self' blob: data:");
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
       return res.end(req.method==='HEAD'?undefined:html);
@@ -179,13 +257,18 @@ createServer(async(req,res)=>{
       if(owner!==adminEmail)return pageMessage(res,403,'This page is for the VOILA portal administrator.');
       if(req.method==='GET'){
         const notice=url.searchParams.get('updated');
-        return await adminPage(res,notice==='add'?'Guest access added.':notice==='remove'?'Guest access removed.':'');
+        return await adminPage(res,notice==='add'?'Guest access added.':notice==='remove'?'Guest access removed.':notice==='permissions'?'Permissions saved.':'');
       }
       const data=await form(req),email=normalizeEmail(data.get('email')),action=data.get('action');
-      if(!validEmail(email)||email===adminEmail||!['add','remove'].includes(action)){
+      if(!validEmail(email)||email===adminEmail||!['add','remove','permissions'].includes(action)){
         return await adminPage(res,'Enter a valid guest email. The administrator account is managed separately.');
       }
-      await guestRecords({on_conflict:'email'},{email,enabled:action==='add'});
+      if(action==='permissions'){
+        if(!(await canEnter(email)))return await adminPage(res,'Add this guest before saving permissions.');
+        await guestRecords({on_conflict:'email'},{email,enabled:true,permissions:permissions(data.getAll('grant'))});
+      }else{
+        await guestRecords({on_conflict:'email'},{email,enabled:action==='add',permissions:[]});
+      }
       return redirect(res,'/admin?updated='+action);
     }
     if(req.method==='GET'&&path==='/login')return login(res,{next:nextPage(url.searchParams.get('next'))});
@@ -237,6 +320,8 @@ createServer(async(req,res)=>{
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}
     if(path==='/portal.css'||path==='/login.css')return staticFile(req,res,path);
     if(!(await canEnter(await signedInEmail(req))))return redirect(res,'/login?next='+encodeURIComponent(nextPage(path+url.search)));
+    const publicTarget=resolve(root,'.'+decodeURIComponent(path));
+    if(publicTarget===resolve(root,'demo')||publicTarget.startsWith(resolve(root,'demo')+sep))return redirect(res,'/');
     return staticFile(req,res,path);
   }catch(error){
     console.warn('Portal request failed',error.name);
