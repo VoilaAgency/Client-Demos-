@@ -161,23 +161,24 @@ function restrictTools(html,grants,owner){
 }
 async function adminPage(res,message=''){
   const records=await guestRecords({select:'email,enabled,permissions',order:'email.asc'});
-  const roster=new Map([...guests].map(email=>[email,true]));
-  for(const row of records)roster.set(row.email,row.enabled);
+  const roster=new Map([...guests].map(email=>[email,{email,enabled:true,permissions:[]}]));
+  for(const row of records)roster.set(row.email,{...row,permissions:permissions(row.permissions)});
   roster.delete(adminEmail);
-  const list=[...roster].filter(([,enabled])=>enabled).sort(([a],[b])=>a.localeCompare(b));
-  const rows=list.map(([email])=>permissionRow(email,permissions(records.find(row=>row.email===email)?.permissions))).join('');
-  const demoUrl=escape(new URL('/demo/edc/',origin).href);
+  const directory=Buffer.from(JSON.stringify([...roster.values()])).toString('base64');
+  let html=await readFile(resolve(reviewRoot,'labworks.html'),'utf8');
+  html=restrictTools(html,[],false);
+  html=html.replace('__VOILA_SIGNED_IN_PROFILE__',Buffer.from(JSON.stringify({name:'Wade Hampton',owner:true})).toString('base64'));
+  html=html.replace('</head>',"<style>.access-group.media,.stage-assignment,#simulate,#viewDraft,[data-tab=\"media\"],[data-tab=\"activity\"],label:has([data-person-field]),#personDialog label[hidden]{display:none!important}.users summary{cursor:pointer}</style>"+'</head>')
+    .replace('Choose a client, assign tools and folders, then save access.','Choose a client, assign tools and stages, then save access.')
+    .replace('ACCESS SAVED LOCALLY','ACCESS SAVED')
+    .replace('configure their tools and media.','configure their tools and stages.');
+  const marker='\nrender();\n</script></body></html>';
+  if(!html.includes(marker))throw Error('Expected Labworks Admin template');
+  const adminScript="const directory=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('__ADMIN_DIRECTORY__'),c=>c.charCodeAt(0))));\nstate.users=[{id:'owner',name:'Wade Hampton',email:'',company:'VOILA AGENCY',role:'owner',status:'active',access:{...emptyAccess(),full:true}},...directory.map((row,i)=>{\n const stages=row.permissions.filter(key=>key.startsWith('camera:')).map(key=>key.slice(7));\n const stageViews=row.permissions.filter(key=>key.startsWith('capture:')).map(key=>key.slice(8));\n return {id:'guest-'+i,name:row.email.split('@')[0],email:row.email,company:'',role:'guest',status:row.enabled?'active':'suspended',access:{...emptyAccess(),stages,stageViews,modules:row.permissions.filter(key=>!key.includes(':'))}};\n})];\nselected=state.users[1]?.id||'owner';\nview='admin';\ndocument.getElementById('liveAdmin').hidden=true;\nlet savingAccess=false;\nasync function submitAccess(body,notice){\n const response=await fetch('/admin',{method:'POST',body});\n if(!response.ok||!response.redirected||new URL(response.url).searchParams.get('updated')!==notice)throw Error('The server did not save access. Try again.');\n}\nsave=async()=>{\n if(savingAccess||!draft||draft.role==='owner')return;\n savingAccess=true;\n const next=clone(draft);\n const ready=STAGES.filter(stage=>stage[2]).map(stage=>stage[0]);\n const body=new URLSearchParams({action:'permissions',email:next.email,enabled:String(next.status==='active')});\n const tools=['frame','clip','drone','wade'];\n for(const id of (next.access.full?tools:next.access.modules.filter(id=>tools.includes(id))))body.append('grant',id);\n if(next.access.full){next.access.modules=tools;next.access.stages=ready;next.access.stageViews=ready;next.access.full=false;}\n for(const id of next.access.stages)body.append('grant','camera:'+id);\n for(const id of next.access.stageViews)body.append('grant','capture:'+id);\n $('saveAccess').disabled=true;\n try{\n   await submitAccess(body,'permissions');\n   state.users[state.users.findIndex(u=>u.id===next.id)]=next;\n   setDraft();render();toast('Access saved.');\n }catch(error){toast(error.message);}\n finally{savingAccess=false;if($('saveAccess'))$('saveAccess').disabled=false;}\n};\nfor(const id of ['personName','personCompany']){$(id).required=false;$(id).closest('label').hidden=true;}\n$('personDialog').querySelector('p').textContent='New users start with no tools or stages assigned.';\n$('personForm').onsubmit=async event=>{\n event.preventDefault();\n const email=$('personEmail').value.trim().toLowerCase();\n if(state.users.some(user=>user.email===email))return toast('That email is already listed.');\n const button=event.submitter;\n if(button)button.disabled=true;\n try{await submitAccess(new URLSearchParams({action:'add',email}),'add');location.reload();}\n catch(error){toast(error.message);if(button)button.disabled=false;}\n};\n".replace('__ADMIN_DIRECTORY__',directory);
+  html=html.replace(marker,()=> '\n'+adminScript+'\nrender();\n'+(message?'toast('+JSON.stringify(message)+');\n':'')+'</script></body></html>');
+  res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; font-src 'self' data:");
   res.writeHead(200,{'Content-Type':media['.html']});
-  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guest Access · VOILA</title><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/login.css">
-<style>.guest-admin{max-width:740px;margin:54px auto}.guest-admin h1{font-size:clamp(40px,7vw,65px)}.guest-admin section{margin:28px 0}.guest-admin ul{list-style:none;margin:0;padding:0}.guest-admin li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #ffffff26;overflow-wrap:anywhere}.guest-admin input,.guest-admin button{font:inherit;padding:8px 11px;border-radius:5px;border:1px solid #797385;background:#24202c;color:inherit}.guest-admin button{cursor:pointer}.guest-admin #demoLink{width:min(100%,440px)}.guest-admin label{display:block;margin-bottom:6px}.guest-admin .add-row{display:flex;flex-wrap:wrap;gap:8px}.guest-admin #email{flex:1;min-width:205px}</style></head>
-<body><div class="shell"><header class="mast"><a class="wordmark" href="/">VOILA</a><form method="post" action="/auth/logout"><button class="sign-out" type="submit">Sign out</button></form></header>
-<main class="guest-admin"><p class="eyebrow">Private admin</p><h1>Guest access.</h1><p class="intro">EDC Livestream Camera Study</p>
-${message?`<p role="status">${escape(message)}</p>`:''}
-<section><h2>Add a guest</h2><form method="post" action="/admin"><input type="hidden" name="action" value="add"><label for="email">Guest email</label><div class="add-row"><input type="email" id="email" name="email" maxlength="254" required><button type="submit">Add guest</button></div></form><p>Adding a guest grants access. Share the demo link so they can request a sign-in code.</p></section>
-<section><h2>Invited guests</h2>${rows?`<ul>${rows}</ul>`:'<p>No guests yet.</p>'}</section>
-<section><label for="demoLink">Demo link</label><input readonly id="demoLink" value="${demoUrl}"><button id="copy" type="button">Copy demo link</button><p id="copyStatus" role="status"></p></section>
-<a class="back" href="/">← Back to demo rooms</a></main></div>
-<script>document.getElementById('copy').onclick=async()=>{const input=document.getElementById('demoLink');const status=document.getElementById('copyStatus');try{await navigator.clipboard.writeText(input.value);status.textContent='Link copied.';}catch{input.select();status.textContent='The link is selected. Copy it to share.';}};</script></body></html>`);
+  return res.end(html);
 }
 function throttle(key,limit,ms){
   const now=Date.now();
@@ -264,8 +265,9 @@ createServer(async(req,res)=>{
         return await adminPage(res,'Enter a valid guest email. The administrator account is managed separately.');
       }
       if(action==='permissions'){
-        if(!(await canEnter(email)))return await adminPage(res,'Add this guest before saving permissions.');
-        await guestRecords({on_conflict:'email'},{email,enabled:true,permissions:permissions(data.getAll('grant'))});
+        const [record]=await guestRecords({select:'email',email:'eq.'+email,limit:'1'});
+        if(!record&&!guests.has(email))return await adminPage(res,'Add this guest before saving permissions.');
+        await guestRecords({on_conflict:'email'},{email,enabled:data.get('enabled')!=='false',permissions:permissions(data.getAll('grant'))});
       }else{
         await guestRecords({on_conflict:'email'},{email,enabled:action==='add',permissions:[]});
       }
