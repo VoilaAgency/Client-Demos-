@@ -5,15 +5,7 @@ import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root=resolve(fileURLToPath(new URL('./public/',import.meta.url)));
-const reviewRoot=resolve(fileURLToPath(new URL('./private/',import.meta.url)));
-// Render supplies the preview service URL when it creates the instance.
-const previewUrl=process.env.IS_PULL_REQUEST==='true' ? process.env.RENDER_EXTERNAL_URL : undefined;
-const origin=new URL(previewUrl || process.env.PUBLIC_ORIGIN);
-const loginOrigins=new Set([origin.origin]);
-if(process.env.IS_PULL_REQUEST!=='true'){
-  loginOrigins.add('https://clients.voilaagency.com');
-}
-
+const origin=new URL(process.env.PUBLIC_ORIGIN);
 const auth=new URL(process.env.SUPABASE_URL);
 const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY;
 const normalizeEmail=value=>String(value??'').trim().toLowerCase();
@@ -33,7 +25,7 @@ const sessionCache=new Map();
 function nextPage(value){
   if(typeof value!=='string'||value.length>24000||!value.startsWith('/')||value.startsWith('//')||value.includes('\\'))return '/';
   const u=new URL(value,origin);
-  return u.origin===origin.origin&&(u.pathname==='/'||u.pathname==='/admin'||u.pathname==='/labworks-review'||u.pathname.startsWith('/demo/edc/'))?u.pathname+u.search+u.hash:'/';
+  return u.origin===origin.origin&&(u.pathname==='/'||u.pathname==='/admin'||u.pathname.startsWith('/demo/edc/'))?u.pathname+u.search+u.hash:'/';
 }
 function headers(res){
   res.setHeader('Cache-Control','private, no-store');
@@ -145,9 +137,9 @@ async function signedInEmail(req){
 function setSession(res,token,seconds){
   res.setHeader('Set-Cookie',`${cookie}=${token}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax${secure?'; Secure':''}`);
 }
-async function staticFile(req,res,pathname,rootDirectory=root){
-  const path=resolve(rootDirectory,'.'+decodeURIComponent(pathname));
-  if(path!==rootDirectory&&!path.startsWith(rootDirectory+sep)){res.writeHead(404);res.end();return;}
+async function staticFile(req,res,pathname){
+  const path=resolve(root,'.'+decodeURIComponent(pathname));
+  if(path!==root&&!path.startsWith(root+sep)){res.writeHead(404);res.end();return;}
   let file=path;
   try{
     if((await stat(file)).isDirectory()){
@@ -166,15 +158,6 @@ createServer(async(req,res)=>{
   headers(res);
   try{
     const url=new URL(req.url,origin),path=url.pathname;
-    if(path==='/labworks-review'){
-      if(!adminEnabled)return pageMessage(res,404,'Page not found.');
-      if(!['GET','HEAD'].includes(req.method))return pageMessage(res,405,'Method not allowed.');
-      const owner=await signedInEmail(req);
-      if(!owner)return redirect(res,'/login?next=%2Flabworks-review');
-      if(owner!==adminEmail)return pageMessage(res,403,'This page is for the VOILA portal administrator.');
-      res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; font-src 'self' data:; media-src 'self' blob: data:");
-      return staticFile(req,res,'/labworks.html',reviewRoot);
-    }
     if(path==='/admin'||path==='/admin/'){
       if(!adminEnabled)return pageMessage(res,404,'Page not found.');
       if(!['GET','POST'].includes(req.method))return pageMessage(res,405,'Method not allowed.');
@@ -195,7 +178,7 @@ createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&path==='/login')return login(res,{next:nextPage(url.searchParams.get('next'))});
     if(req.method==='POST'&&['/auth/code','/auth/verify','/auth/logout'].includes(path)){
-      if(!loginOrigins.has(req.headers.origin)){
+      if(req.headers.origin!==origin.origin && req.headers.origin!=='https://clients.voilaagency.com'){
         if(path==='/auth/code')console.warn('Email code: blocked (request origin mismatch)');
         res.writeHead(403,{'Content-Type':'text/plain; charset=utf-8'});
         res.end('Open the VOILA login page on its main website and try again.');
